@@ -23,7 +23,9 @@ function validatePassword(password: string) {
 }
 
 export const auth = betterAuth({
- baseURL: "https://salonbook-backend-nuic.onrender.com", // আপনার Render URL
+  baseURL: "https://salonbook-eight.vercel.app", // 👈 Render-এর বদলে Vercel-এর লিংক // আপনার Render URL
+
+
   trustedOrigins: ["https://salonbook-eight.vercel.app"], // আপনার Vercel URL
 
   appName: "SalonBook",
@@ -38,7 +40,7 @@ export const auth = betterAuth({
       
       sameSite: "none",
       secure: true,
-       partitioned: true,  // 👈 এই লাইনটি যোগ করুন////////////////////////////*************************************************** */
+       partitioned: false,  // 👈 এই লাইনটি যোগ করুন////////////////////////////*************************************************** */
         path: "/",
     },
   },
