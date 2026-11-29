@@ -10,7 +10,8 @@ const googleProvider =
         google: {
           clientId: env.GOOGLE_CLIENT_ID,
           clientSecret: env.GOOGLE_CLIENT_SECRET,
-          redirectURI: `${env.SERVER_URL}/api/auth/callback/google`,
+          //redirectURI: `${env.SERVER_URL}/api/auth/callback/google`,
+          redirectURI: "https://salonbook-eight.vercel.app/api/auth/callback/google", // 👈 এখানে Vercel URL
           prompt: "select_account" as const,
         },
       }
@@ -40,7 +41,7 @@ export const auth = betterAuth({
       
       sameSite: "none",
       secure: true,
-       partitioned: false,  // 👈 এই লাইনটি যোগ করুন////////////////////////////*************************************************** */
+       partitioned: true,  // 👈 এই লাইনটি যোগ করুন////////////////////////////*************************************************** */
         path: "/",
     },
   },
