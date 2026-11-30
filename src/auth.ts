@@ -3,6 +3,8 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { rawDb } from "./db";
 import { env } from "./env";
+import { Router } from "express";
+import { signToken } from "./utils/jwt";
 
 const googleProvider =
   env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -10,8 +12,8 @@ const googleProvider =
         google: {
           clientId: env.GOOGLE_CLIENT_ID,
           clientSecret: env.GOOGLE_CLIENT_SECRET,
+          // 👈 রিডাইরেক্ট URI: Render URL (Google Cloud Console-এ এটিই দিতে হবে)
           redirectURI: `${env.SERVER_URL}/api/auth/callback/google`,
-          //redirectURI: "https://salonbook-eight.vercel.app/api/auth/callback/google", // 👈 এখানে Vercel URL
           prompt: "select_account" as const,
         },
       }
@@ -24,33 +26,33 @@ function validatePassword(password: string) {
 }
 
 export const auth = betterAuth({
-  baseURL: "https://salonbook-eight.vercel.app", // 👈 Render-এর বদলে Vercel-এর লিংক // আপনার Render URL
+  // 👈 baseURL: Vercel URL (Better Auth API Next.js-এ থাকে)
+  baseURL: "https://salonbook-eight.vercel.app",
 
-
-  trustedOrigins: ["https://salonbook-eight.vercel.app"], // আপনার Vercel URL
+  trustedOrigins: [
+    "https://salonbook-eight.vercel.app",
+    "http://localhost:3000", // লোকাল টেস্টের জন্য
+  ],
 
   appName: "SalonBook",
- // baseURL: env.SERVER_URL,
   secret: env.BETTER_AUTH_SECRET,
- // trustedOrigins: [...env.CLIENT_ORIGINS, env.SERVER_URL],
   database: mongodbAdapter(rawDb),
 
-// 👇 এখানে পরিবর্তনটি করুন 👇
   advanced: {
     defaultCookieAttributes: {
-      
       sameSite: "none",
       secure: true,
-       partitioned: true,  // 👈 এই লাইনটি যোগ করুন////////////////////////////*************************************************** */
-        path: "/",
+      partitioned: true, // আপনার আগের লাইন
+      path: "/",
     },
   },
-  // 
-account: {
-   skipStateCookieCheck: true, // 👈 এই লাইনটি যোগ করুন///88888888888
-  storeStateStrategy: "database", // 👈 কুকির বদলে ডেটাবেসে স্টেট সেভ করবে
-  modelName: "account", // 👈 ডেটাবেসে অ্যাকাউন্ট মডেলের নাম
-},
+
+  account: {
+    skipStateCookieCheck: true,
+    storeStateStrategy: "database",
+    modelName: "account",
+  },
+
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 6,
@@ -64,7 +66,9 @@ account: {
         bcrypt.compare(password, hash),
     },
   },
+
   socialProviders: googleProvider,
+
   user: {
     additionalFields: {
       role: { type: "string", defaultValue: "customer", input: false },
@@ -72,6 +76,7 @@ account: {
       phone: { type: "string", required: false },
     },
   },
+
   databaseHooks: {
     user: {
       create: {
@@ -88,11 +93,39 @@ account: {
       },
     },
   },
+
   session: {
     expiresIn: 60 * 60 * 24 * 7,
     updateAge: 60 * 60 * 24,
     cookieCache: { enabled: true, maxAge: 60 * 5 },
   },
+});
+
+// ==========================================
+// কাস্টম রাউট: গুগল লগইনের পর JWT টোকেন তৈরি করে Vercel-এ পাঠানোর জন্য
+// ==========================================
+export const authRouter = Router();
+
+authRouter.get("/api/auth/callback/google/success", async (req, res) => {
+  const { user } = req.query;
+  if (!user) {
+    return res.redirect("https://salonbook-eight.vercel.app/auth/sign-in?error=no_user");
+  }
+
+  try {
+    const parsedUser = JSON.parse(decodeURIComponent(user as string));
+    const token = signToken({
+      id: parsedUser.id,
+      email: parsedUser.email,
+      role: parsedUser.role,
+    });
+    // টোকেন সহ Vercel-এর ড্যাশবোর্ডে রিডাইরেক্ট
+    res.redirect(
+      `https://salonbook-eight.vercel.app/auth/callback?token=${token}&role=${parsedUser.role}`
+    );
+  } catch (error) {
+    res.redirect("https://salonbook-eight.vercel.app/auth/sign-in?error=invalid_user");
+  }
 });
 
 export type AppUser = {
