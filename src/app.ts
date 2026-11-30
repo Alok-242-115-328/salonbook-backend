@@ -3,6 +3,7 @@ import express from "express";
 import mongoose from "mongoose";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./auth";
+import { authRouter } from "./auth"; // 👈 কাস্টম authRouter ইমপোর্ট
 import { connectDB } from "./db";
 import { env } from "./env";
 import { errorHandler, notFound } from "./utils/http";
@@ -58,11 +59,18 @@ app.get("/api/health", (_req, res) =>
     dbConnected: mongoose.connection.readyState === 1,
   }),
 );
+
 app.post("/api/payments/webhook", express.raw({ type: "application/json" }), stripeWebhookHandler);
 app.post("/api/webhooks/stripe", express.raw({ type: "application/json" }), stripeWebhookHandler);
+
+// Better Auth রুট
 app.all("/api/auth/*", toNodeHandler(auth));
 
+// 👈 কাস্টম authRouter যোগ (গুগল callback success রুট)
+app.use(authRouter);
+
 app.use(express.json({ limit: "2mb" }));
+
 app.use("/api/session", sessionRouter);
 app.use("/api/services", serviceRouter);
 app.use("/api/appointments", appointmentRouter);
@@ -80,6 +88,7 @@ export async function startServer() {
   app.listen(env.PORT, () => {
     console.log(`SalonBook API running on ${env.SERVER_URL} (port ${env.PORT})`);
   });
+
   try {
     await connectDB();
     console.log("Connected to MongoDB successfully.");
