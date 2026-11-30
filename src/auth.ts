@@ -105,11 +105,20 @@ export const auth = betterAuth({
 
       const role = session.user.role === "admin" ? "admin" : "customer";
       const token = signToken({ id: session.user.id, email: session.user.email, role });
-      const callbackUrl = new URL(`${CLIENT_ORIGIN}/auth/callback`);
+      const callbackUrl = new URL(`${CLIENT_ORIGIN}/dashboard/customer`);
+      callbackUrl.searchParams.set("from", "google");
       callbackUrl.searchParams.set("token", token);
       callbackUrl.searchParams.set("role", role);
 
-      ctx.context.responseHeaders?.set("location", callbackUrl.toString());
+      const responseHeaders = ctx.context.responseHeaders;
+      const cookies = responseHeaders?.getSetCookie?.() ?? [];
+      if (responseHeaders && cookies.length) {
+        responseHeaders.delete("set-cookie");
+        cookies.forEach((cookie) =>
+          responseHeaders.append("set-cookie", cookie.replace(/;\s*Partitioned\b/gi, "")),
+        );
+      }
+      responseHeaders?.set("location", callbackUrl.toString());
     }),
   },
 
