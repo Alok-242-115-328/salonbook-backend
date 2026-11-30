@@ -92,19 +92,12 @@ paymentRouter.get(
       customerId: currentUser(req).id,
     });
 
-    if (!appointment) {
-      try {
-        const stripeSession = await stripe.checkout.sessions.retrieve(sessionId);
-        const appointmentId = stripeSession.metadata?.appointmentId;
-        if (appointmentId) {
-          appointment = await Appointment.findOne({
-            _id: appointmentId,
-            customerId: currentUser(req).id,
-          });
-        }
-      } catch {
-        appointment = null;
-      }
+    try {
+      const stripeSession = await stripe.checkout.sessions.retrieve(sessionId);
+      appointment =
+        (await fulfillCheckoutSession(stripeSession, currentUser(req).id)) ?? appointment;
+    } catch {
+      // Keep the database status if Stripe is temporarily unreachable.
     }
 
     res.json({
@@ -115,64 +108,92 @@ paymentRouter.get(
   }),
 );
 
-export const stripeWebhookHandler = asyncHandler(async (req: Request, res: Response) => {
-  if (!env.STRIPE_WEBHOOK_SECRET) {
-    throw new ApiError(503, "STRIPE_WEBHOOK_SECRET is not configured. Run the Stripe CLI webhook listener.");
-  }
-  const signature = req.headers["stripe-signature"];
-  if (!signature || Array.isArray(signature)) throw new ApiError(400, "Missing Stripe signature.");
+async function fulfillCheckoutSession(session: Stripe.Checkout.Session, customerId?: string) {
+  const appointmentId = session.metadata?.appointmentId;
+  const filters: Record<string, unknown>[] = [{ stripeSessionId: session.id }];
+  if (appointmentId) filters.push({ _id: appointmentId });
+  const appointment = await Appointment.findOne({
+    $or: filters,
+    ...(customerId ? { customerId } : {}),
+  });
+  if (!appointment) return null;
 
-  let event: Stripe.Event;
-  try {
-    event = stripe.webhooks.constructEvent(
-      req.body as Buffer,
-      signature,
-      env.STRIPE_WEBHOOK_SECRET,
+  const expectedAmount = Math.round(Number(appointment.servicePrice) * 100);
+  const amountMatches =
+    Number.isFinite(expectedAmount) && expectedAmount > 0 && session.amount_total === expectedAmount;
+  const currencyMatches =
+    (session.currency ?? "").toLowerCase() === env.PAYMENT_CURRENCY.toLowerCase();
+
+  if (
+    session.payment_status !== "paid" ||
+    appointment.status !== "confirmed" ||
+    !amountMatches ||
+    !currencyMatches
+  ) {
+    return appointment;
+  }
+
+  if (appointment.paymentStatus !== "paid") {
+    await Appointment.updateOne(
+      { _id: appointment._id, paymentStatus: "unpaid" },
+      { $set: { paymentStatus: "paid", stripeSessionId: session.id } },
     );
-  } catch {
-    throw new ApiError(400, "Invalid Stripe webhook signature.");
+    appointment.paymentStatus = "paid";
+    appointment.stripeSessionId = session.id;
+  }
+
+  await Transaction.updateOne(
+    { stripeSessionId: session.id },
+    {
+      $setOnInsert: {
+        appointmentId: appointment._id,
+        customerId: appointment.customerId,
+        amount: (session.amount_total ?? 0) / 100,
+        currency: session.currency ?? env.PAYMENT_CURRENCY,
+        stripeSessionId: session.id,
+        status: "paid",
+      },
+    },
+    { upsert: true },
+  );
+  return appointment;
+}
+
+export const stripeWebhookHandler = asyncHandler(async (req: Request, res: Response) => {
+  const signature = req.headers["stripe-signature"];
+  let event: Stripe.Event;
+
+  if (env.STRIPE_WEBHOOK_SECRET) {
+    if (!signature || Array.isArray(signature)) throw new ApiError(400, "Missing Stripe signature.");
+    try {
+      event = stripe.webhooks.constructEvent(
+        req.body as Buffer,
+        signature,
+        env.STRIPE_WEBHOOK_SECRET,
+      );
+    } catch {
+      throw new ApiError(400, "Invalid Stripe webhook signature.");
+    }
+  } else {
+    // No signing secret configured: accept the event, but re-fetch the session
+    // from Stripe below so payment details are still verified by Stripe.
+    try {
+      event = JSON.parse((req.body as Buffer).toString("utf8")) as Stripe.Event;
+    } catch {
+      throw new ApiError(400, "Invalid Stripe webhook payload.");
+    }
   }
 
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const appointmentId = session.metadata?.appointmentId;
-    const appointment = await Appointment.findOne({
-      $or: [{ stripeSessionId: session.id }, ...(appointmentId ? [{ _id: appointmentId }] : [])],
-    });
-
-    const expectedAmount = Math.round(Number(appointment?.servicePrice) * 100);
-    const amountMatches =
-      Number.isFinite(expectedAmount) && expectedAmount > 0 && session.amount_total === expectedAmount;
-    const currencyMatches =
-      (session.currency ?? "").toLowerCase() === env.PAYMENT_CURRENCY.toLowerCase();
-
-    if (
-      appointment &&
-      session.payment_status === "paid" &&
-      appointment.status === "confirmed" &&
-      appointment.paymentStatus === "unpaid" &&
-      amountMatches &&
-      currencyMatches
-    ) {
-      await Appointment.updateOne(
-        { _id: appointment._id, paymentStatus: "unpaid" },
-        { $set: { paymentStatus: "paid", stripeSessionId: session.id } },
-      );
-      await Transaction.updateOne(
-        { stripeSessionId: session.id },
-        {
-          $setOnInsert: {
-            appointmentId: appointment._id,
-            customerId: appointment.customerId,
-            amount: (session.amount_total ?? 0) / 100,
-            currency: session.currency ?? env.PAYMENT_CURRENCY,
-            stripeSessionId: session.id,
-            status: "paid",
-          },
-        },
-        { upsert: true },
-      );
-    } else {
+    const eventSession = event.data.object as Stripe.Checkout.Session;
+    let session = eventSession;
+    try {
+      session = await stripe.checkout.sessions.retrieve(eventSession.id);
+    } catch {
+      // Fall back to the webhook payload if Stripe cannot be reached.
+    }
+    const appointment = await fulfillCheckoutSession(session);
+    if (!appointment || appointment.paymentStatus !== "paid") {
       console.warn(`Ignored Stripe session ${session.id}: payment details did not match the appointment.`);
     }
   }

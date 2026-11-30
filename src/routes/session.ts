@@ -10,15 +10,33 @@ export const sessionRouter = Router();
 sessionRouter.post(
   "/token",
   asyncHandler(async (req, res) => {
+    const { email, password } = (req.body ?? {}) as { email?: string; password?: string };
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
-    if (!session?.user) throw new ApiError(401, "Please sign in to continue.");
+    let sessionUser: {
+      id: string;
+      name: string;
+      email: string;
+      image?: string | null;
+    } | null = session?.user ?? null;
+
+    // Fallback for browsers that block cross-site session cookies (Guest/Incognito).
+    if (!sessionUser && email && password) {
+      try {
+        const result = await auth.api.signInEmail({ body: { email, password } });
+        sessionUser = result.user;
+      } catch {
+        throw new ApiError(401, "Invalid email or password.");
+      }
+    }
+
+    if (!sessionUser) throw new ApiError(401, "Please sign in to continue.");
     const user =
-      (await findUserById(session.user.id)) ??
+      (await findUserById(sessionUser.id)) ??
       ({
-        id: session.user.id,
-        name: session.user.name,
-        email: session.user.email,
-        image: session.user.image ?? null,
+        id: sessionUser.id,
+        name: sessionUser.name,
+        email: sessionUser.email,
+        image: sessionUser.image ?? null,
         role: "customer",
         isBlocked: false,
       } as const);

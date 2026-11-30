@@ -3,7 +3,7 @@ import { betterAuth } from "better-auth";
 import { createAuthMiddleware } from "better-auth/api";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { rawDb } from "./db";
-import { env } from "./env";
+import { env, isProduction } from "./env";
 import { Router } from "express";
 import { signToken } from "./utils/jwt";
 
@@ -27,14 +27,14 @@ function validatePassword(password: string) {
 }
 
 const CLIENT_ORIGIN = "https://salonbook-eight.vercel.app";
+const secureCookies = isProduction || env.SERVER_URL.startsWith("https://");
 
 export const auth = betterAuth({
-  // 👈 baseURL: Vercel URL (Better Auth API Next.js-এ থাকে)
-  baseURL: "https://salonbook-eight.vercel.app",
+  // Better Auth must use the backend URL that serves /api/auth/*.
+  baseURL: env.SERVER_URL,
 
   trustedOrigins: [
-    "https://salonbook-eight.vercel.app",
-    "http://localhost:3000", // লোকাল টেস্টের জন্য
+    ...new Set([...env.CLIENT_ORIGINS, CLIENT_ORIGIN, "http://localhost:3000"]),
   ],
 
   appName: "SalonBook",
@@ -43,8 +43,8 @@ export const auth = betterAuth({
 
   advanced: {
     defaultCookieAttributes: {
-      sameSite: "none",
-      secure: true,
+      sameSite: secureCookies ? "none" : "lax",
+      secure: secureCookies,
       partitioned: false,
       path: "/",
     },
