@@ -45,7 +45,7 @@ export const auth = betterAuth({
     defaultCookieAttributes: {
       sameSite: "none",
       secure: true,
-      partitioned: true, // আপনার আগের লাইন
+      partitioned: false,
       path: "/",
     },
   },
@@ -110,15 +110,7 @@ export const auth = betterAuth({
       callbackUrl.searchParams.set("token", token);
       callbackUrl.searchParams.set("role", role);
 
-      const responseHeaders = ctx.context.responseHeaders;
-      const cookies = responseHeaders?.getSetCookie?.() ?? [];
-      if (responseHeaders && cookies.length) {
-        responseHeaders.delete("set-cookie");
-        cookies.forEach((cookie) =>
-          responseHeaders.append("set-cookie", cookie.replace(/;\s*Partitioned\b/gi, "")),
-        );
-      }
-      responseHeaders?.set("location", callbackUrl.toString());
+      ctx.context.responseHeaders?.set("location", callbackUrl.toString());
     }),
   },
 
