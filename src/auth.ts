@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { rawDb } from "./db";
 import { env } from "./env";
@@ -24,6 +25,8 @@ function validatePassword(password: string) {
   if (!/[A-Z]/.test(password)) throw new Error("Password must include an uppercase letter.");
   if (!/[a-z]/.test(password)) throw new Error("Password must include a lowercase letter.");
 }
+
+const CLIENT_ORIGIN = "https://salonbook-eight.vercel.app";
 
 export const auth = betterAuth({
   // 👈 baseURL: Vercel URL (Better Auth API Next.js-এ থাকে)
@@ -92,6 +95,22 @@ export const auth = betterAuth({
         },
       },
     },
+  },
+
+  hooks: {
+    after: createAuthMiddleware(async (ctx) => {
+      if (!ctx.path?.startsWith("/callback/") || ctx.params?.id !== "google") return;
+      const session = ctx.context.newSession;
+      if (!session?.user) return;
+
+      const role = session.user.role === "admin" ? "admin" : "customer";
+      const token = signToken({ id: session.user.id, email: session.user.email, role });
+      const callbackUrl = new URL(`${CLIENT_ORIGIN}/auth/callback`);
+      callbackUrl.searchParams.set("token", token);
+      callbackUrl.searchParams.set("role", role);
+
+      ctx.context.responseHeaders?.set("location", callbackUrl.toString());
+    }),
   },
 
   session: {
